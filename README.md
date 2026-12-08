@@ -293,3 +293,37 @@ reservations przechowuje rezerwacje klientów.
 
 Klucze główne, klucze obce oraz reguły ON DELETE pomagają zachować
 spójność danych i prawidłowe powiązania pomiędzy tabelami.
+
+10. WIDOKI, WYZWALACZE ORAZ FUNKCJE USPRAWNIAJĄCE DZIAŁANIE SYSTEMU
+---
+
+## 10.1. Widoki bazodanowe (VIEW) i dynamiczne złączenia danych
+W warstwie bazy danych nie tworzono fizycznych obiektów typu CREATE VIEW. Zamiast tego analogiczną funkcję dynamicznych widoków pełnią zoptymalizowane zapytania z klauzulą JOIN oraz funkcją CONCAT w warstwie backendu (PHP / PDO):
+
+* public/admin_employees.php:
+  - Złączenie tabel employee_services, users oraz services (JOIN) generuje czytelny widok przypisanych usług (imię i nazwisko pracownika + nazwa usługi) bez wyświetlania surowych kluczy obcych.
+  - Złączenie tabel employee_availability oraz users wyświetla zbiorczy harmonogram pracy zespołu.
+* public/book.php:
+  - Złączenie tabel users oraz employee_services filtruje i udostępnia klientowi wyłącznie aktywnych pracowników (role = 'employee' AND active = 1), którzy posiadają uprawnienia do realizacji wybranej usługi.
+
+## 10.2. Wyzwalacze (TRIGGER) oraz automatyczna ochrona spójności danych
+Baza danych nie posiada zdefiniowanych fizycznych wyzwalaczy (CREATE TRIGGER). Rolę automatycznej reakcji na zdarzenia, blokowania błędnych operacji oraz pilnowania integralności pełnią więzy bazy danych oraz mechanizmy walidacji w aplikacji:
+
+* Reguły kaskadowe w bazie danych (opisane w pkt. 6):
+  - ON DELETE CASCADE, ON DELETE SET NULL oraz ON DELETE RESTRICT automatycznie aktualizują lub blokują powiązane rekordy przy próbie usunięcia danych nadrzędnych, zastępując wyzwalacze typu AFTER/BEFORE DELETE.
+* Blokada duplikatów przypisań (public/admin_employees.php):
+  - Złożony klucz główny (employee_id, service_id) w połączeniu z blokiem try-catch (PDOException) przechwytuje próbę zdublowania usługi u pracownika i zwraca czytelny komunikat błędu.
+* Ochrona przed podwójną rezerwacją / Race Condition (public/book.php):
+  - Bezpośrednio przed zapisem rezerwacji (INSERT INTO reservations) wykonywane jest zapytanie kontrolne SELECT COUNT(*), które blokuje zapis, jeśli inny klient w tym samym momencie zarezerwował dany przedział czasowy (działa jak wyzwalacz walidujący BEFORE INSERT).
+
+## 10.3. Inne funkcje usprawniające działanie serwisu
+* Algorytm wyliczania wolnych terminów (public/book.php):
+  - System na podstawie czasu trwania usługi (duration), dnia tygodnia (DateTime::format('l')) oraz grafiku pracownika (employee_availability) dzieli dzień roboczy na 30-minutowe sloty.
+  - Automatycznie odrzuca godziny przeszłe dla bieżącego dnia, sprawdza czy usługa zmieści się przed końcem zmiany oraz wyklucza kolizje z istniejącymi wizytami (start_nowej < koniec_starej AND koniec_nowej > start_starej).
+* Wieloetapowy kreator rezerwacji (public/book.php):
+  - Zastosowanie onchange="this.form.submit()" prowadzi klienta krok po kroku (Usługa -> Pracownik -> Data -> Godzina), dynamicznie odblokowując kolejne pola bez konieczności pisania osobnego API w JavaScript.
+* Miękkie usuwanie i zarządzanie statusem (Flagi active oraz status):
+  - Flaga active = 1 w tabelach users i services pozwala wycofać usługę lub dezaktywować pracownika z oferty bez utraty historii archiwalnych wizyt.
+  - Statusy w tabeli reservations (pending, confirmed, completed, cancelled) pozwalają na natychmiastowe zwalnianie terminów w kalendarzu po anulowaniu rezerwacji (status != 'cancelled').
+* Bezpieczeństwo zapytań i sesji:
+  - Wykorzystanie zapytań przygotowanych (PDO::prepare / execute) chroni przed SQL Injection, funkcja htmlspecialchars() zabezpiecza przed XSS, a weryfikacja $_SESSION['user_role'] izoluje panel administratora.
